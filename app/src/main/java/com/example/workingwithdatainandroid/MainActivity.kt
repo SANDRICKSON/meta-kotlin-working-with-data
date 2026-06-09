@@ -1,45 +1,52 @@
 package com.example.workingwithdatainandroid
 
-import android.content.SharedPreferences
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+
 
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.core.content.edit
-import androidx.lifecycle.MutableLiveData
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.LiveData
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Update
 
 import com.example.workingwithdatainandroid.ui.theme.WorkingWithDataInAndroidTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 
 class MainActivity : ComponentActivity() {
-    private val sharedPreferences by lazy {
-        getSharedPreferences("LittleLemon",MODE_PRIVATE)
-    }
-    private val showLunchMenuLiveData = MutableLiveData<Boolean>()
-    private val sharedPreferencesListener = SharedPreferences.OnSharedPreferenceChangeListener{
-        sharedPreferences, key->
-        if(key == "LunchMenu"){
-            showLunchMenuLiveData.value = sharedPreferences.getBoolean(key,false)
-        }
-    }
+
+    val inventoryRepository by lazy { InventoryRepository(this) }
+
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        showLunchMenuLiveData.value = sharedPreferences.getBoolean("LunchMenu",false)
-        sharedPreferences.registerOnSharedPreferenceChangeListener(sharedPreferencesListener)
         enableEdgeToEdge()
         setContent {
             WorkingWithDataInAndroidTheme {
@@ -47,20 +54,17 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                    val scope = rememberCoroutineScope()
 
-                    ) {
-                        val selected = showLunchMenuLiveData.observeAsState(false)
-                        Switch(checked = selected.value, onCheckedChange = {
-                            sharedPreferences.edit(commit=true){
-                                putBoolean("LunchMenu",it)
-                            }
-                        })
-                        Title(showLunchMenu=selected.value)
+                    val onUpdateItem: (Item) -> Unit = { item ->
+                        scope.launch(Dispatchers.IO) {
+                            inventoryRepository.updateItem(item)
+                        }
                     }
+
+
+                    val items = inventoryRepository.getAllItems().observeAsState(emptyList())
+                    InventoryList(items=items.value,onUpdateItem=onUpdateItem)
                 }
             }
         }
@@ -69,15 +73,100 @@ class MainActivity : ComponentActivity() {
 
 }
 
-@Composable
-fun Title(showLunchMenu: Boolean) {
-    val text = if(showLunchMenu){
-        "Lunch Menu"
-    } else{
-        "Breakfast Menu"
-    }
 
-    Text(text=text)
+@Composable
+fun InventoryList(modifier: Modifier = Modifier,items: List<Item>,
+                  onUpdateItem: (Item) -> Unit,) {
+    Row(
+        modifier= Modifier
+            .fillMaxWidth()
+            .padding(8.dp)
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp)
+        ) {
+            items(items) { item ->
+                InventoryItem(
+                    item = item,
+                    onUpdateItem = onUpdateItem
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun InventoryItem(
+    item: Item,
+    onUpdateItem: (Item) -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = item.name)
+
+        TextButton(
+            onClick = {
+                onUpdateItem(item.copy(quantity = item.quantity - 1))
+            }
+        ) {
+            Text("-")
+        }
+
+        Text(
+            text = item.quantity.toString(),
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+
+        TextButton(
+            onClick = {
+                onUpdateItem(item.copy(quantity = item.quantity + 1))
+            }
+        ) {
+            Text("+")
+        }
+    }
+}
+@Entity
+data class Item(
+    @PrimaryKey(autoGenerate = true)
+    val id: Int = 0,
+    val name:String,
+    val quantity: Int
+)
+
+@Dao
+interface InventoryDao{
+    @Query("SELECT * FROM Item ORDER BY name")
+    fun getAllItems(): LiveData<List<Item>>
+
+    @Update
+    fun updateItem(item: Item)
+
+}
+
+
+
+@Database(entities = [Item::class], version = 2)
+abstract class InventoryDatabase: RoomDatabase(){
+    abstract fun inventoryDao(): InventoryDao
+}
+
+
+class InventoryRepository(context: Context){
+    private val database = Room.databaseBuilder(
+        context.applicationContext,
+        InventoryDatabase::class.java,
+        name="inventory.db"
+    ).createFromAsset(
+        "inventory.db"
+    ).build()
+
+
+    fun getAllItems() = database.inventoryDao().getAllItems()
+    fun updateItem(item: Item) = database.inventoryDao().updateItem(item)
 }
 @Composable
 fun Greeting(name: String, modifier: Modifier = Modifier) {
